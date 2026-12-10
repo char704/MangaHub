@@ -5,6 +5,7 @@ import (
 
 	"github.com/ThanhThien334/MangaHub/internal/auth"
 	"github.com/ThanhThien334/MangaHub/internal/db"
+	"github.com/ThanhThien334/MangaHub/internal/library"
 	"github.com/ThanhThien334/MangaHub/proto/catalogpb"
 	"github.com/gin-gonic/gin"
 )
@@ -29,5 +30,6 @@ func NewRouterWithCatalog(store *db.Store, jwtSecret string, catalogClient catal
 	router.GET("/api/manga/:id", auth.RequireAuth(jwtSecret), manga.get)
 	router.GET("/api/genres", auth.RequireAuth(jwtSecret), manga.genres)
 	router.POST("/api/admin/manga/:id/release", auth.RequireAuth(jwtSecret), manga.release)
+	registerLibraryRoutes(router, jwtSecret, library.NewService(store, catalogClient, library.NoopNotifier{}))
 	return router
 }
