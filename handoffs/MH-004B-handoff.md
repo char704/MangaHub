@@ -15,6 +15,8 @@ Deliver My Library in the TUI, with persistent progress and authenticated real-t
 
 The preflight confirmed PR #3 was merged, local `main` matched the approved base after a fast-forward-only pull, the checkout was clean, and the baseline build and uncached tests exited 0.
 
+At PR creation, remote `main` had advanced to `62fc26eb26d4d72e38b992310cf5984d88d43dee` with one Web workstream ZIP upload. The approved commit above remained the merge base and the verification base. The ZIP is outside the MH-004B diff, and GitHub reported PR #4 mergeable.
+
 ## Changed files
 
 | Area | Files |
