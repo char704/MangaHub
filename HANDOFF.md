@@ -170,3 +170,7 @@ The TUI Manga Browser and Details screens use the existing authenticated REST en
 ## MH-004A — Developer A to Developer B
 
 The library and reading progress API is ready for PM review. See the [MH-004A handoff](handoffs/MH-004A-handoff.md) for the REST contracts, progress conflict behavior, and live acceptance evidence.
+
+## MH-004B — Personal Library and TCP Synchronization
+
+See the [MH-004B handoff](handoffs/MH-004B-handoff.md) for the entry identity and TCP contracts, reconciliation rules, and CP4 evidence. The [approved Roadmap V2](ROADMAP.md) lists the remaining work.
