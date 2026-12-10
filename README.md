@@ -1,6 +1,6 @@
 # MangaHub
 
-MangaHub runs as three Go programs on Windows. API serves HTTP and TCP synchronization and stores users and libraries in SQLite. Catalog serves gRPC and seeds a separate SQLite database. The terminal UI (TUI) supports manga browsing and a synchronized personal library.
+MangaHub runs as three Go programs on Windows. API serves HTTP, TCP progress synchronization, and UDP chapter notifications. It stores users and libraries in SQLite. Catalog serves gRPC and seeds a separate SQLite database. The terminal UI (TUI) supports manga browsing, a synchronized personal library, and chapter alerts.
 
 ## Install on Windows
 
@@ -64,7 +64,8 @@ $env:HTTP_ADDR = ":8080"
 $env:GRPC_ADDR = ":9092"
 $env:TCP_ADDR = "127.0.0.1:9000"
 $env:TCP_SERVER_ADDR = "127.0.0.1:9000"
-$env:UDP_ADDR = ":9001"
+$env:UDP_ADDR = "127.0.0.1:9001"
+$env:UDP_SERVER_ADDR = "127.0.0.1:9001"
 $env:DB_PATH = "mangahub.db"
 $env:CATALOG_DB_PATH = "catalog.db"
 $env:JWT_SECRET = "local-development-secret"
@@ -76,10 +77,10 @@ Use the example JWT secret for disposable local development only. Keep real secr
 | Terminal | Command | Connection |
 | --- | --- | --- |
 | 1 | `go run ./cmd/catalog` | Catalog gRPC on TCP 9092 |
-| 2 | `go run ./cmd/api` | HTTP on TCP 8080 and synchronization on `TCP_ADDR` |
-| 3 | `go run ./cmd/tui` | Connects to `API_URL` and `TCP_SERVER_ADDR` |
+| 2 | `go run ./cmd/api` | HTTP on TCP 8080, synchronization on `TCP_ADDR`, and notifications on `UDP_ADDR` |
+| 3 | `go run ./cmd/tui` | Connects to `API_URL`, `TCP_SERVER_ADDR`, and `UDP_SERVER_ADDR` |
 
-The API TCP listener defaults to `:9000` and the TUI connects to `127.0.0.1:9000` by default. Set a loopback listener for local development. For remote use, keep the plain TCP transport on a trusted private network or inside an encrypted tunnel. UDP 9001 is reserved for MH-005.
+The API TCP and UDP listeners default to `:9000` and `:9001`. The TUI targets their loopback equivalents by default. Bind HTTP, gRPC, TCP, and UDP to loopback for the local demo.
 
 ## Smoke check
 
@@ -110,7 +111,7 @@ After signing in, select **Manga Browser**. Enter a title or part of a title, su
 
 Press **Enter** on a results row to open Manga Details. Use the arrow or page keys to scroll. **Esc** returns to the same browser query, genre, page, and selection. If a catalog request fails, press **r** in Details or with focus outside the Browser search input to retry. From Browser, **Esc** returns to Main, where you can log out.
 
-From Manga Details, press **a** or select **Add to Library**. Open **My Library** from Main. Press **s** to change status, **+** or **-** to adjust the chapter, **c** to set it directly, and **d** to review a deletion before confirming. **Enter** opens the selected manga, and **Esc** preserves the library selection on return. **r** retries a recoverable operation or refreshes the library.
+From Manga Details, press **a** or select **Add to Library**. Open **My Library** from Main or press **Ctrl+L**. Press **s** to change status, **+** or **-** to adjust the chapter, **c** to set it directly, and **d** to review a deletion before confirming. **Enter** opens the selected manga, and **Esc** preserves the library selection on return. **r** retries a recoverable operation or refreshes the library.
 
 My Library shows the TCP connection state. A connected second TUI signed in to the same account automatically receives committed progress changes. After reconnect, the TUI loads a REST snapshot and reconciles events received during that request.
 
@@ -133,3 +134,35 @@ Statuses are `plan_to_read`, `reading`, `completed`, and `dropped`. Chapter must
 Changing status leaves progress intact. Deleting an entry removes its progress. A re-added entry has a new `entry_id` and starts at chapter 0 and version 1. Supply the current identity and version on progress writes to guard against updates to an earlier entry lifetime. PATCH and DELETE accept `expected_entry_id` as a query parameter to protect against the same race. Older clients can omit that identity field. A nonempty list, new additions, and progress updates use Catalog. Status updates and deletion remain available during Catalog outages.
 
 See [Roadmap V2](ROADMAP.md) for upcoming tasks and the [MH-004B handoff](handoffs/MH-004B-handoff.md) for the TCP protocol and verification.
+
+## Chapter notifications and protected release
+
+In the TUI, select **Notifications** from Main or press **Ctrl+N**. Each sign-in starts **OFF**. Press **n** on the panel to enable all-manga alerts or turn them off. To follow one title, open its Manga Details and press **f**. A matching server acknowledgement changes the state to **SUBSCRIBED**. An unconfirmed or offline subscription retries in the background. Opening Notifications clears the unread badge. The panel shows the most recent 100 alerts in arrival order, with new arrivals at the top.
+
+`POST /api/admin/manga/:id/release` requires both a valid Bearer JWT and an `X-Admin-Release-Key` matching the API process's `ADMIN_RELEASE_KEY`. An empty or absent server key disables releases. Missing or invalid JWT returns 401. Missing or incorrect key returns 403 after JWT validation. Send `{"total_chapters":43}` for a manga with fewer than 43 chapters. Success returns `{"manga_id":"manga-001","total_chapters":43}`. API queues one announcement after Catalog commits the new total. A Catalog timeout can leave the mutation outcome unknown. Keep direct Catalog gRPC on an internal trusted network.
+
+### Run the CP5 demo
+
+Use PowerShell 7 and fresh local SQLite paths. In the Catalog terminal, set `GRPC_ADDR` to `127.0.0.1:9092` and `CATALOG_DB_PATH` to an unused temporary path, then run `go run ./cmd/catalog`. In the API terminal, set the loopback addresses from **Run locally** (use `127.0.0.1:8080` for HTTP and `127.0.0.1:9092` for gRPC), use an unused temporary `DB_PATH`, and set disposable credentials through masked prompts.
+
+```powershell
+$env:JWT_SECRET = Read-Host 'Disposable API JWT secret' -MaskInput
+$env:ADMIN_RELEASE_KEY = Read-Host 'Disposable release key' -MaskInput
+go run ./cmd/api
+```
+
+In the demo terminal, enter the same release key and a disposable reader password. Keep that password for signing in to the three TUIs.
+
+```powershell
+$env:ADMIN_RELEASE_KEY = Read-Host 'Same disposable release key' -MaskInput
+$env:MH005_DEMO_PASSWORD = Read-Host 'Disposable reader password (8+ characters)' -MaskInput
+./tests/udp_live.ps1 -Phase Setup
+```
+
+1. Run `go run ./cmd/tui` in three terminals. Sign in as `demo` in two and `guest` in the third. Subscribe from the first two and leave the third OFF.
+2. Run `./tests/udp_live.ps1 -Phase Release -Chapter 43`. The harness verifies rejected requests, the release, and the Catalog total. Inspect all three TUI histories.
+3. Close one subscriber abruptly. Run the release harness again with chapter 44 and check the remaining subscriber. Restart Catalog with the same database and run `./tests/udp_live.ps1 -Phase Check -Chapter 44`.
+4. Open My Library in the remaining TUIs and run `./tests/udp_live.ps1 -Phase Progress -Chapter 12` to check same-account TCP synchronization and guest isolation. A restarted API loses UDP subscriptions. Enabled clients re-register on the next heartbeat, which runs every 60 seconds.
+5. Stop the processes and remove the disposable databases and shell variables when finished.
+
+UDP and TCP carry plaintext JWTs. Keep them on loopback or a trusted private network. UDP can lose, reorder, or duplicate packets, and endpoint addresses can be spoofed. Server subscriptions and TUI history are memory-only. A bind or runtime error degrades UDP until API restart. Delivery has no replay or receipt guarantee.

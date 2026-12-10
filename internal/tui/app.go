@@ -21,25 +21,29 @@ type AppState struct {
 }
 
 type App struct {
-	ui             *tview.Application
-	pages          *tview.Pages
-	status         *tview.TextView
-	api            *client.APIClient
-	state          AppState
-	login          *screens.Login
-	register       *screens.Register
-	main           *screens.Main
-	browser        *mangaBrowser
-	details        *mangaDetails
-	personal       *librarySession
-	tcpAddr        string
-	libraryWorkers sync.WaitGroup
-	current        string
-	ctx            context.Context
-	cancel         context.CancelFunc
-	screen         tcell.Screen
-	ready          chan struct{}
-	updates        sync.Map
+	ui                  *tview.Application
+	pages               *tview.Pages
+	status              *tview.TextView
+	api                 *client.APIClient
+	state               AppState
+	login               *screens.Login
+	register            *screens.Register
+	main                *screens.Main
+	browser             *mangaBrowser
+	details             *mangaDetails
+	personal            *librarySession
+	tcpAddr             string
+	libraryWorkers      sync.WaitGroup
+	udpAddr             string
+	notifications       *notificationSession
+	notificationWorkers sync.WaitGroup
+	healthText          string
+	current             string
+	ctx                 context.Context
+	cancel              context.CancelFunc
+	screen              tcell.Screen
+	ready               chan struct{}
+	updates             sync.Map
 }
 
 func New(api *client.APIClient) *App {
@@ -72,6 +76,12 @@ func New(api *client.APIClient) *App {
 func NewWithTCP(api *client.APIClient, address string) *App {
 	app := New(api)
 	app.tcpAddr = address
+	return app
+}
+
+func NewWithNetwork(api *client.APIClient, tcpAddr, udpAddr string) *App {
+	app := NewWithTCP(api, tcpAddr)
+	app.udpAddr = udpAddr
 	return app
 }
 
@@ -119,6 +129,17 @@ func (a *App) onKey(event *tcell.EventKey) *tcell.EventKey {
 	if a.current == "library" {
 		return a.libraryKey(event)
 	}
+	if a.current == "notifications" {
+		return a.notificationKey(event)
+	}
+	if a.current == "main" && a.notifications != nil && event.Key() == tcell.KeyCtrlN {
+		a.openNotifications()
+		return nil
+	}
+	if a.current == "main" && event.Key() == tcell.KeyCtrlL {
+		a.openLibrary()
+		return nil
+	}
 	return a.catalogKey(event)
 }
 
@@ -127,6 +148,7 @@ func (a *App) Run() error {
 	defer func() {
 		a.cancel()
 		a.libraryWorkers.Wait()
+		a.notificationWorkers.Wait()
 		a.updates.Clear()
 	}()
 	go a.pollHealth(a.ctx)
@@ -211,6 +233,10 @@ func (a *App) openMain() {
 	a.api.SetToken(a.state.Token)
 	a.startLibrarySession()
 	a.main = screens.NewMain(a.state.User.Username, a.status, a.openBrowser, a.openLibrary, a.checkSession, a.logout, a.quit)
+	if a.udpAddr != "" {
+		a.startNotifications()
+		a.main.AddNotifications(a.openNotifications)
+	}
 	a.pages.RemovePage("main")
 	a.pages.AddPage("main", a.main.View(a.status), true, false)
 	a.Navigate("main")
@@ -218,6 +244,7 @@ func (a *App) openMain() {
 }
 
 func (a *App) logout() {
+	a.stopNotifications()
 	a.stopLibrarySession()
 	a.closeBrowser()
 	a.pages.RemovePage("main")
@@ -268,10 +295,11 @@ func (a *App) pollHealth(ctx context.Context) {
 		}
 		a.Do(func() {
 			if err != nil {
-				a.status.SetText("API: OFFLINE")
+				a.healthText = "API: OFFLINE"
 			} else {
-				a.status.SetText("API: OK")
+				a.healthText = "API: OK"
 			}
+			a.renderNotificationStatus()
 		})
 	}
 

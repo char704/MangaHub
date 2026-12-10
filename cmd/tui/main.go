@@ -19,7 +19,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	app := tui.NewWithTCP(client.NewAPIClient(baseURL), cfg.TCPServerAddr)
+	app := tui.NewWithNetwork(client.NewAPIClient(baseURL), cfg.TCPServerAddr, cfg.UDPServerAddr)
 	if err := app.Run(); err != nil {
 		log.Fatal(err)
 	}

@@ -67,7 +67,7 @@ func NewMangaDetails(status *tview.TextView) *MangaDetails {
 	d.AddItem(d.Body, 0, 1, true).
 		AddItem(d.Add, 1, 0, false).
 		AddItem(d.Message, 2, 0, false).
-		AddItem(tview.NewTextView().SetText("Up/Down: scroll  Tab: Add button  a: add  r: retry  Esc: back"), 2, 0, false).
+		AddItem(tview.NewTextView().SetText("Up/Down: scroll  Tab: Add button  a: add  f: follow title  r: retry  Esc: back"), 2, 0, false).
 		AddItem(status, 1, 0, false)
 	return d
 }

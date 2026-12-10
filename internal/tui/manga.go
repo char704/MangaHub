@@ -222,6 +222,10 @@ func (a *App) catalogKey(event *tcell.EventKey) *tcell.EventKey {
 		return nil
 	case "details":
 		switch {
+		case event.Key() == tcell.KeyRune && event.Rune() == 'f' && a.details.loaded && a.notifications != nil:
+			a.setNotificationIntent(true, a.details.id)
+			a.openNotifications()
+			return nil
 		case event.Key() == tcell.KeyEscape:
 			returnTo := a.details.returnTo
 			a.closeDetails()
