@@ -29,8 +29,8 @@ func TestMangaEndpointsAndCatalogUnavailable(t *testing.T) {
 	grpcServer := catalog.NewGRPCServer(catalogStore)
 	go grpcServer.Serve(listener)
 	defer grpcServer.Stop()
-	conn, err := grpc.NewClient("passthrough:///catalog-test", grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) {
-		return listener.Dial()
+	conn, err := grpc.NewClient("passthrough:///catalog-test", grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) {
+		return listener.DialContext(ctx)
 	}), grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
 		t.Fatal(err)
@@ -125,8 +125,19 @@ func TestMangaEndpointsAndCatalogUnavailable(t *testing.T) {
 	if health.Code != http.StatusOK {
 		t.Fatalf("health after catalog stop status = %d", health.Code)
 	}
-	down := performJSON(router, http.MethodGet, "/api/genres", nil, token)
-	if down.Code != http.StatusOK {
-		t.Fatalf("genres with catalog stopped status = %d, body = %s", down.Code, down.Body.String())
+	down := performJSON(router, http.MethodGet, "/api/manga?q=Lanterns", nil, token)
+	if down.Code != http.StatusServiceUnavailable {
+		t.Fatalf("search with catalog stopped status = %d, body = %s", down.Code, down.Body.String())
+	}
+	var downBody struct {
+		Error struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(down.Body.Bytes(), &downBody); err != nil {
+		t.Fatal(err)
+	}
+	if downBody.Error.Code != "service_unavailable" {
+		t.Fatalf("search with catalog stopped error code = %q", downBody.Error.Code)
 	}
 }
