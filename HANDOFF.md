@@ -166,3 +166,7 @@ Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8080/api/admin/manga/manga
 ## MH-003B — Developer B to Developer A
 
 The TUI Manga Browser and Details screens use the existing authenticated REST endpoints. Review the integration and CP3 evidence in the [MH-003B handoff](handoffs/MH-003B-handoff.md).
+
+## MH-004A — Developer A to Developer B
+
+The library and reading progress API is ready for PM review. See the [MH-004A handoff](handoffs/MH-004A-handoff.md) for the REST contracts, progress conflict behavior, and live acceptance evidence.
