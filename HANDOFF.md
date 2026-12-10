@@ -162,3 +162,7 @@ Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8080/api/admin/manga/manga
 
 **Proto contract:**
 - Tên RPC xác nhận theo mục F06 của đề Version 3.0. Request/response fields cụ thể được chốt trong `proto/catalog.proto`; stubs đã được sinh và commit vào repo để B không cần cài protoc.
+
+## MH-003B — Developer B to Developer A
+
+The TUI Manga Browser and Details screens use the existing authenticated REST endpoints. Review the integration and CP3 evidence in the [MH-003B handoff](handoffs/MH-003B-handoff.md).
