@@ -110,3 +110,21 @@ After signing in, select **Manga Browser**. Enter a title or part of a title, su
 Press **Enter** on a results row to open Manga Details. Use the arrow or page keys to scroll. **Esc** returns to the same browser query, genre, page, and selection. If a catalog request fails, press **r** in Details or with focus outside the Browser search input to retry. From Browser, **Esc** returns to Main, where you can log out.
 
 **Add to Library** appears disabled in Manga Details and is reserved for Phase 4.
+
+## Personal library API
+
+Send the JWT from `POST /api/auth/login` as an `Authorization: Bearer <token>` header. Library ownership comes from the token subject. Use a manga ID returned by the Catalog-backed search or details endpoint.
+
+| Method and path | JSON request | Success |
+| --- | --- | --- |
+| `GET /api/library` | None | 200 with `{"items":[...]}`, or `{"items":[]}` when empty |
+| `POST /api/library` | `{"manga_id":"manga-001","status":"reading"}` | 201 with the created item, chapter 0 and version 1 |
+| `PATCH /api/library/:manga_id` | `{"status":"completed"}` | 200 with the updated personal entry |
+| `DELETE /api/library/:manga_id` | None | 204 with an empty body |
+| `PUT /api/library/:manga_id/progress` | `{"chapter":12,"expected_version":1}` | 200 with the committed progress |
+
+List items and add responses include `manga_id`, `title`, `status`, `chapter`, `total_chapters`, `version`, `added_at`, and `updated_at`. The list sorts by `added_at` descending, then `manga_id` ascending. PATCH returns the personal fields, omitting `title` and `total_chapters`. PUT returns `manga_id`, `chapter`, `version`, and `updated_at`. Timestamps are UTC strings.
+
+Statuses are `plan_to_read`, `reading`, `completed`, and `dropped`. Chapter must be an integer from zero through the current Catalog chapter count. Each successful progress write increments the server-owned version, including writes that repeat a chapter. Omit `expected_version` to use last-write-wins. An explicit version mismatch returns HTTP 409 with the current progress in `current` alongside the standard `error` object.
+
+Changing status leaves progress intact. Deleting an entry removes its progress. A re-added entry starts a new lifetime at chapter 0 and version 1. A nonempty list, new additions, and progress updates use Catalog. Status updates and deletion remain available during Catalog outages. The [MH-004A handoff](handoffs/MH-004A-handoff.md) contains response examples and live verification steps.
