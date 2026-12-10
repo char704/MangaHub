@@ -174,3 +174,7 @@ The library and reading progress API is ready for PM review. See the [MH-004A ha
 ## MH-004B — Personal Library and TCP Synchronization
 
 See the [MH-004B handoff](handoffs/MH-004B-handoff.md) for the entry identity and TCP contracts, reconciliation rules, and CP4 evidence. The [approved Roadmap V2](ROADMAP.md) lists the remaining work.
+
+## MH-005 — UDP Chapter Notifications
+
+Use the [MH-005 handoff](handoffs/MH-005-handoff.md) for the current release authorization, UDP protocol, and CP5 evidence. The MH-003A release example above predates the required admin key. Use the current [release demo](README.md#chapter-notifications-and-protected-release).
