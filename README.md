@@ -1,6 +1,6 @@
 # MangaHub
 
-MangaHub Phase 3A runs as three Go programs on Windows. API serves HTTP and stores user accounts in SQLite. Catalog serves gRPC and seeds a separate SQLite database. The terminal UI (TUI) connects to API for health, registration, login, session checks, and logout.
+MangaHub runs as three Go programs on Windows. API serves HTTP and stores user accounts in SQLite. Catalog serves gRPC and seeds a separate SQLite database. The terminal UI (TUI) connects to API for health, registration, login, session checks, manga browsing, and logout.
 
 ## Install on Windows
 
@@ -103,4 +103,10 @@ Stop Catalog with Ctrl+C. Health continues to return HTTP 200. Authenticated man
 
 In the TUI, confirm `API: OK`, use **Register** or sign in with a local account, select **Check session** to confirm `Session is valid.`, then select **Logout** to return to the login screen. The TUI keeps the session in memory.
 
-Manga Browser and Details screens are planned for Phase 3B. Use the HTTP endpoints above to search and retrieve manga in Phase 3A.
+### Browse manga in the TUI
+
+After signing in, select **Manga Browser**. Enter a title or part of a title, such as `Lanterns`, and press **Enter**. Use **Tab** to move among search, genre, and results. Open the genre dropdown with **Enter** and choose a filter. The browser fetches 20 results per page. Use **Ctrl+N** and **Ctrl+P** to move between pages.
+
+Press **Enter** on a results row to open Manga Details. Use the arrow or page keys to scroll. **Esc** returns to the same browser query, genre, page, and selection. If a catalog request fails, press **r** in Details or with focus outside the Browser search input to retry. From Browser, **Esc** returns to Main, where you can log out.
+
+**Add to Library** appears disabled in Manga Details and is reserved for Phase 4.

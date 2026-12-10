@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -28,9 +29,14 @@ type App struct {
 	login    *screens.Login
 	register *screens.Register
 	main     *screens.Main
+	browser  *mangaBrowser
+	details  *mangaDetails
 	current  string
 	ctx      context.Context
 	cancel   context.CancelFunc
+	screen   tcell.Screen
+	ready    chan struct{}
+	updates  sync.Map
 }
 
 func New(api *client.APIClient) *App {
@@ -39,6 +45,7 @@ func New(api *client.APIClient) *App {
 		pages:  tview.NewPages(),
 		status: tview.NewTextView(),
 		api:    api,
+		ready:  make(chan struct{}),
 	}
 	a.login = screens.NewLogin(a.status, a.submitLogin, a.showRegister, a.quit)
 	a.register = screens.NewRegister(a.submitRegister, a.showLogin, a.quit)
@@ -48,6 +55,13 @@ func New(api *client.APIClient) *App {
 	a.ui.SetRoot(a.pages, true)
 	a.ui.SetFocus(a.login.Form)
 	a.ui.SetInputCapture(a.onKey)
+	a.ui.SetBeforeDrawFunc(func(screen tcell.Screen) bool {
+		if a.screen == nil {
+			a.screen = screen
+			close(a.ready)
+		}
+		return false
+	})
 	a.ui.EnableMouse(true)
 	return a
 }
@@ -62,20 +76,46 @@ func (a *App) Navigate(name string) {
 }
 
 func (a *App) Do(update func()) {
-	a.ui.QueueUpdateDraw(update)
+	ctx := a.requestContext()
+	select {
+	case <-a.ready:
+	case <-ctx.Done():
+		return
+	}
+
+	// Posting a key wakes tview without waiting for its event loop to finish the update.
+	event := tcell.NewEventKey(tcell.KeyNUL, 0, tcell.ModNone)
+	a.updates.Store(event, update)
+	for ctx.Err() == nil {
+		if err := a.screen.PostEvent(event); err == nil {
+			return
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	a.updates.Delete(event)
 }
 
 func (a *App) onKey(event *tcell.EventKey) *tcell.EventKey {
+	if update, ok := a.updates.LoadAndDelete(event); ok {
+		update.(func())()
+		return nil
+	}
 	if event.Key() == tcell.KeyCtrlC || event.Key() == tcell.KeyCtrlQ {
 		a.quit()
 		return nil
 	}
-	return event
+	return a.catalogKey(event)
 }
 
 func (a *App) Run() error {
 	a.ctx, a.cancel = context.WithCancel(context.Background())
-	defer a.cancel()
+	defer func() {
+		a.cancel()
+		a.updates.Clear()
+	}()
 	go a.pollHealth(a.ctx)
 	return a.ui.Run()
 }
@@ -126,7 +166,8 @@ func (a *App) submitRegister(username, email, password, confirm string) {
 }
 
 func (a *App) checkSession() {
-	if a.main == nil {
+	main := a.main
+	if main == nil {
 		return
 	}
 	a.main.SetBusy(true)
@@ -134,7 +175,10 @@ func (a *App) checkSession() {
 	go func() {
 		user, err := a.api.Me(a.requestContext())
 		a.Do(func() {
-			a.main.SetBusy(false)
+			if a.main != main {
+				return
+			}
+			main.SetBusy(false)
 			if err != nil {
 				var apiErr *client.APIError
 				if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusUnauthorized {
@@ -152,7 +196,7 @@ func (a *App) checkSession() {
 
 func (a *App) openMain() {
 	a.api.SetToken(a.state.Token)
-	a.main = screens.NewMain(a.state.User.Username, a.status, a.checkSession, a.logout, a.quit)
+	a.main = screens.NewMain(a.state.User.Username, a.status, a.openBrowser, a.checkSession, a.logout, a.quit)
 	a.pages.RemovePage("main")
 	a.pages.AddPage("main", a.main.View(a.status), true, false)
 	a.Navigate("main")
@@ -160,6 +204,9 @@ func (a *App) openMain() {
 }
 
 func (a *App) logout() {
+	a.closeBrowser()
+	a.pages.RemovePage("main")
+	a.main = nil
 	a.api.SetToken("")
 	a.state = AppState{}
 	a.login.ClearPassword()

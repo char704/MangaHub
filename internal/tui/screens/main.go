@@ -10,7 +10,7 @@ type Main struct {
 	Message *tview.TextView
 }
 
-func NewMain(username string, status *tview.TextView, onCheck, onLogout, onQuit func()) *Main {
+func NewMain(username string, status *tview.TextView, onBrowse, onCheck, onLogout, onQuit func()) *Main {
 	form := tview.NewForm()
 	form.SetBorder(true).SetTitle(" MangaHub ")
 	screen := &Main{
@@ -18,6 +18,7 @@ func NewMain(username string, status *tview.TextView, onCheck, onLogout, onQuit 
 		Message: tview.NewTextView(),
 	}
 	screen.Form.AddTextView("Signed in as", username, 0, 1, false, false)
+	screen.Form.AddButton("Manga Browser", onBrowse)
 	screen.Form.AddButton("Check session", onCheck)
 	screen.Form.AddButton("Logout", onLogout)
 	screen.Form.AddButton("Quit", onQuit)
