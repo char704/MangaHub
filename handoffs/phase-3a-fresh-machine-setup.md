@@ -10,11 +10,26 @@ Verification ran on 10 December 2026 in Bangkok time. The Windows development en
 | Windows checkout | `E:\MangaHUb` |
 | Target branch | `main` |
 | PR branch | `codex/fresh-machine-setup` |
-| Base commit | `349dc4d03894341a9ba246691559d2c40d70e2a1` |
-| Final Phase 3A setup and verification commit | `46871c677ddf7fa9ecc3cf69147d65b4a9c4ca6f` |
 | Pull request | [PR #1](https://github.com/char704/MangaHub/pull/1) |
 
+## Commit references
+
+| Reference | SHA |
+| --- | --- |
+| Base commit | `349dc4d03894341a9ba246691559d2c40d70e2a1` |
+| Phase 3A implementation commit | `46871c677ddf7fa9ecc3cf69147d65b4a9c4ca6f` |
+| Initial handoff delivery commit | `f4869954ddf274425397d61e19c92913750e57df` |
+
 The verified commit updates the English README, corrects the Catalog outage test in `internal/httpapi/manga_test.go`, and removes the repeated Fantasy genre from `manga-006` in `seed/manga.json`. This handoff is a follow-up documentation commit on the same branch.
+
+## Files changed in PR #1
+
+- `README.md`
+- `internal/httpapi/manga_test.go`
+- `seed/manga.json`
+- `handoffs/phase-3a-fresh-machine-setup.md`
+
+The PR diff review confirmed that the PR changes include no real secrets or local database files. The README uses disposable example credentials. This verification covered only the four files in the PR diff.
 
 ## Windows environment and setup
 
@@ -100,3 +115,5 @@ Run these programs from the repository root in three separate PowerShell termina
 - Verification covered Windows 10 x64 with the listed toolchain and local smoke traffic. The measured outage and recovery latencies reflect those individual local requests.
 
 Recommended next step is Project Manager review and acceptance of [PR #1](https://github.com/char704/MangaHub/pull/1). Phase 3B remains paused pending that decision.
+
+Phase 3B has not started.
