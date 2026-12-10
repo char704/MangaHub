@@ -303,7 +303,12 @@ func syncTestAPI(t *testing.T, url, user string) *client.APIClient {
 
 func loginSyncTestTUI(t *testing.T, url, address, user string) (*App, tcell.SimulationScreen) {
 	t.Helper()
-	app := NewWithTCP(client.NewAPIClient(url), address)
+	return loginNetworkTestTUI(t, url, address, "", user)
+}
+
+func loginNetworkTestTUI(t *testing.T, url, tcpAddr, udpAddr, user string) (*App, tcell.SimulationScreen) {
+	t.Helper()
+	app := NewWithNetwork(client.NewAPIClient(url), tcpAddr, udpAddr)
 	screen := tcell.NewSimulationScreen("")
 	app.ui.SetScreen(screen)
 	done := make(chan error, 1)

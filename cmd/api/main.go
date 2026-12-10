@@ -16,6 +16,7 @@ import (
 	"github.com/ThanhThien334/MangaHub/internal/httpapi"
 	"github.com/ThanhThien334/MangaHub/internal/logging"
 	"github.com/ThanhThien334/MangaHub/internal/tcpsync"
+	"github.com/ThanhThien334/MangaHub/internal/udpnotify"
 	"github.com/ThanhThien334/MangaHub/proto/catalogpb"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
@@ -57,13 +58,32 @@ func run() error {
 		return err
 	}
 	hub := tcpsync.NewHub(cfg.JWTSecret)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	var publish func(udpnotify.Alert)
+	udp, err := udpnotify.Listen(cfg.UDPAddr, cfg.JWTSecret, logger)
+	if err != nil {
+		logger.Warn("UDP notifications degraded", "error", err)
+	} else {
+		publish = udp.Publish
+		udpDone := make(chan struct{})
+		go func() {
+			defer close(udpDone)
+			if err := udp.Serve(ctx); err != nil {
+				logger.Warn("UDP notifications degraded", "error", err)
+			}
+		}()
+		defer func() {
+			stop()
+			<-udpDone
+		}()
+	}
 	server := &http.Server{
 		Addr:              cfg.HTTPAddr,
-		Handler:           httpapi.NewRouterWithNotifier(store, cfg.JWTSecret, catalogClient, hub),
+		Handler:           httpapi.NewRouterWithRelease(store, cfg.JWTSecret, catalogClient, hub, os.Getenv("ADMIN_RELEASE_KEY"), publish),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	tcpDone := make(chan struct{})
 	tcpErr := make(chan error, 1)
 	go func() {

@@ -6,8 +6,9 @@ import (
 )
 
 type Main struct {
-	Form    *tview.Form
-	Message *tview.TextView
+	Form          *tview.Form
+	Message       *tview.TextView
+	Notifications *tview.Button
 }
 
 func NewMain(username string, status *tview.TextView, onBrowse, onLibrary, onCheck, onLogout, onQuit func()) *Main {
@@ -25,6 +26,12 @@ func NewMain(username string, status *tview.TextView, onBrowse, onLibrary, onChe
 	screen.Form.AddButton("Quit", onQuit)
 	status.SetTextAlign(tview.AlignCenter)
 	return screen
+}
+
+func (s *Main) AddNotifications(open func()) {
+	s.Form.SetHorizontal(true)
+	s.Form.AddButton("Notifications", open)
+	s.Notifications = s.Form.GetButton(s.Form.GetButtonCount() - 1)
 }
 
 func (s *Main) View(status *tview.TextView) tview.Primitive {

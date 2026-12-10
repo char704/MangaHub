@@ -1,21 +1,83 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"testing"
+	"time"
 
+	"github.com/ThanhThien334/MangaHub/internal/auth"
 	"github.com/ThanhThien334/MangaHub/internal/catalog"
 	"github.com/ThanhThien334/MangaHub/internal/db"
+	"github.com/ThanhThien334/MangaHub/internal/library"
+	"github.com/ThanhThien334/MangaHub/internal/udpnotify"
 	"github.com/ThanhThien334/MangaHub/proto/catalogpb"
 	"github.com/gin-gonic/gin"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
 )
+
+type failingReleaseCatalog struct {
+	catalogpb.CatalogClient
+	mutationError error
+	reads, writes int
+}
+
+func (c *failingReleaseCatalog) GetManga(context.Context, *catalogpb.GetMangaRequest, ...grpc.CallOption) (*catalogpb.Manga, error) {
+	c.reads++
+	return &catalogpb.Manga{Id: "manga-001", Title: "Lanterns"}, nil
+}
+
+func (c *failingReleaseCatalog) UpdateChapters(ctx context.Context, _ *catalogpb.UpdateChaptersRequest, _ ...grpc.CallOption) (*catalogpb.UpdateChaptersResponse, error) {
+	c.writes++
+	if c.mutationError == nil {
+		<-ctx.Done()
+		return nil, status.Error(codes.DeadlineExceeded, "test deadline")
+	}
+	return nil, c.mutationError
+}
+
+func TestReleaseFailureAndDisabledKey(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	token, err := auth.NewToken("reader", "reader", testJWTSecret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const testKey = "test-only-release-key"
+	for _, tc := range []struct {
+		name, key     string
+		mutationError error
+		code, calls   int
+	}{
+		{"disabled key", "", nil, http.StatusForbidden, 0},
+		{"update failed", testKey, status.Error(codes.Internal, "test update failure"), http.StatusInternalServerError, 1},
+		{"update deadline", testKey, nil, http.StatusServiceUnavailable, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			catalog := &failingReleaseCatalog{mutationError: tc.mutationError}
+			router := NewRouterWithRelease(nil, testJWTSecret, catalog, library.NoopNotifier{}, tc.key, func(udpnotify.Alert) {
+				t.Error("failed release published an alert")
+			})
+			request := httptest.NewRequest(http.MethodPost, "/api/admin/manga/manga-001/release", bytes.NewBufferString(`{"total_chapters":43}`))
+			request.Header.Set("Authorization", "Bearer "+token)
+			request.Header.Set("X-Admin-Release-Key", testKey)
+			response := httptest.NewRecorder()
+			router.ServeHTTP(response, request)
+			if response.Code != tc.code || catalog.reads != tc.calls || catalog.writes != tc.calls {
+				t.Fatalf("status=%d reads=%d updates=%d body=%s", response.Code, catalog.reads, catalog.writes, response.Body)
+			}
+		})
+	}
+}
 
 func TestMangaEndpointsAndCatalogUnavailable(t *testing.T) {
 	gin.SetMode(gin.TestMode)
@@ -42,7 +104,21 @@ func TestMangaEndpointsAndCatalogUnavailable(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer userStore.Close()
-	router := NewRouterWithCatalog(userStore, testJWTSecret, catalogpb.NewCatalogClient(conn))
+	const testReleaseKey = "test-only-release-key"
+	udp, err := udpnotify.Listen("127.0.0.1:0", testJWTSecret, slog.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- udp.Serve(ctx) }()
+	defer func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+	router := NewRouterWithRelease(userStore, testJWTSecret, catalogpb.NewCatalogClient(conn), library.NoopNotifier{}, testReleaseKey, udp.Publish)
 	if response := performJSON(router, http.MethodGet, "/api/manga?q=Lanterns", nil, ""); response.Code != http.StatusUnauthorized {
 		t.Fatalf("unauthorized search status = %d", response.Code)
 	}
@@ -51,6 +127,51 @@ func TestMangaEndpointsAndCatalogUnavailable(t *testing.T) {
 		t.Fatalf("register status = %d, body = %s", registered.Code, registered.Body.String())
 	}
 	token := loginTestUser(t, router, "catalogreader", "correct-horse-9")
+	receiver, err := net.Dial("udp", udp.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer receiver.Close()
+	control, _ := json.Marshal(map[string]any{"type": "subscribe", "token": token, "seq": 1, "all": true})
+	if _, err := receiver.Write(control); err != nil {
+		t.Fatal(err)
+	}
+	buffer := make([]byte, 2048)
+	_ = receiver.SetReadDeadline(time.Now().Add(2 * time.Second))
+	n, err := receiver.Read(buffer)
+	if err != nil || !bytes.Contains(buffer[:n], []byte(`"type":"subscribed"`)) {
+		t.Fatalf("subscribe ACK = %q, %v", buffer[:n], err)
+	}
+	releaseRequest := func(id, key, token, body string) *httptest.ResponseRecorder {
+		request := httptest.NewRequest(http.MethodPost, "/api/admin/manga/"+id+"/release", bytes.NewBufferString(body))
+		request.Header.Set("Content-Type", "application/json")
+		if token != "" {
+			request.Header.Set("Authorization", "Bearer "+token)
+		}
+		if key != "" {
+			request.Header.Set("X-Admin-Release-Key", key)
+		}
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, request)
+		return response
+	}
+	for _, tc := range []struct {
+		name, id, key, token, body string
+		status                     int
+	}{
+		{"missing JWT", "manga-001", testReleaseKey, "", `{"total_chapters":43}`, 401},
+		{"invalid JWT", "manga-001", testReleaseKey, "invalid", `{"total_chapters":43}`, 401},
+		{"missing key", "manga-001", "", token, `{"total_chapters":43}`, 403},
+		{"wrong key", "manga-001", "wrong", token, `{"total_chapters":43}`, 403},
+		{"invalid body", "manga-001", testReleaseKey, token, "[", 400},
+		{"trailing JSON", "manga-001", testReleaseKey, token, `{"total_chapters":43} {}`, 400},
+		{"nonpositive chapter", "manga-001", testReleaseKey, token, `{"total_chapters":0}`, 400},
+		{"unknown manga", "missing", testReleaseKey, token, `{"total_chapters":43}`, 404},
+	} {
+		if got := releaseRequest(tc.id, tc.key, tc.token, tc.body); got.Code != tc.status {
+			t.Errorf("%s: status=%d body=%s", tc.name, got.Code, got.Body)
+		}
+	}
 
 	search := performJSON(router, http.MethodGet, "/api/manga?q=Lanterns&genre=Fantasy", nil, token)
 	if search.Code != http.StatusOK {
@@ -77,7 +198,10 @@ func TestMangaEndpointsAndCatalogUnavailable(t *testing.T) {
 	if detailBody.Title != "Lanterns Beyond the Vale" {
 		t.Fatalf("detail = %#v", detailBody)
 	}
-	release := performJSON(router, http.MethodPost, "/api/admin/manga/manga-001/release", map[string]int32{"total_chapters": 43}, token)
+	if detailBody.TotalChapters != 42 {
+		t.Fatalf("rejected release mutated manga: %#v", detailBody)
+	}
+	release := releaseRequest("manga-001", testReleaseKey, token, `{"total_chapters":43}`)
 	if release.Code != http.StatusOK {
 		t.Fatalf("release status = %d, body = %s", release.Code, release.Body.String())
 	}
@@ -90,9 +214,19 @@ func TestMangaEndpointsAndCatalogUnavailable(t *testing.T) {
 	if releaseBody.TotalChapters != 43 {
 		t.Fatalf("release response = %#v", releaseBody)
 	}
-	invalidRelease := performJSON(router, http.MethodPost, "/api/admin/manga/manga-001/release", map[string]int32{"total_chapters": 42}, token)
+	_ = receiver.SetReadDeadline(time.Now().Add(2 * time.Second))
+	n, err = receiver.Read(buffer)
+	var alert udpnotify.Alert
+	if err != nil || json.Unmarshal(buffer[:n], &alert) != nil || alert.Type != "new_chapter" ||
+		alert.MangaID != "manga-001" || alert.Title != detailBody.Title || alert.Chapter != 43 || alert.ReleasedAt.IsZero() {
+		t.Fatalf("release alert = %q, %v", buffer[:n], err)
+	}
+	invalidRelease := releaseRequest("manga-001", testReleaseKey, token, `{"total_chapters":42}`)
 	if invalidRelease.Code != http.StatusBadRequest {
 		t.Fatalf("invalid release status = %d, body = %s", invalidRelease.Code, invalidRelease.Body.String())
+	}
+	if equal := releaseRequest("manga-001", testReleaseKey, token, `{"total_chapters":43}`); equal.Code != 400 {
+		t.Fatalf("equal release: %d %s", equal.Code, equal.Body)
 	}
 	genres := performJSON(router, http.MethodGet, "/api/genres", nil, token)
 	if genres.Code != http.StatusOK {
@@ -121,6 +255,13 @@ func TestMangaEndpointsAndCatalogUnavailable(t *testing.T) {
 	}
 
 	grpcServer.Stop()
+	if got := releaseRequest("manga-001", testReleaseKey, token, `{"total_chapters":44}`); got.Code != 503 {
+		t.Fatalf("release with Catalog stopped: %d %s", got.Code, got.Body)
+	}
+	_ = receiver.SetReadDeadline(time.Now().Add(150 * time.Millisecond))
+	if n, err := receiver.Read(buffer); err == nil {
+		t.Fatalf("additional alert from rejected release: %q", buffer[:n])
+	}
 	health := performJSON(router, http.MethodGet, "/api/health", nil, "")
 	if health.Code != http.StatusOK {
 		t.Fatalf("health after catalog stop status = %d", health.Code)

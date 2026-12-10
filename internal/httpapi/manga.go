@@ -2,10 +2,15 @@ package httpapi
 
 import (
 	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/json"
+	"io"
 	"net/http"
 	"strconv"
 	"time"
 
+	"github.com/ThanhThien334/MangaHub/internal/udpnotify"
 	"github.com/ThanhThien334/MangaHub/proto/catalogpb"
 	"github.com/gin-gonic/gin"
 	"google.golang.org/grpc/codes"
@@ -13,7 +18,9 @@ import (
 )
 
 type mangaHandler struct {
-	catalog catalogpb.CatalogClient
+	catalog  catalogpb.CatalogClient
+	adminKey string
+	publish  func(udpnotify.Alert)
 }
 
 type mangaResponse struct {
@@ -94,6 +101,12 @@ func (h *mangaHandler) genres(c *gin.Context) {
 }
 
 func (h *mangaHandler) release(c *gin.Context) {
+	key := c.GetHeader("X-Admin-Release-Key")
+	provided, expected := sha256.Sum256([]byte(key)), sha256.Sum256([]byte(h.adminKey))
+	if h.adminKey == "" || key == "" || subtle.ConstantTimeCompare(provided[:], expected[:]) != 1 {
+		writeError(c, http.StatusForbidden, "forbidden", "release authorization required")
+		return
+	}
 	client := h.catalogClient(c)
 	if client == nil {
 		return
@@ -102,18 +115,30 @@ func (h *mangaHandler) release(c *gin.Context) {
 	var request struct {
 		TotalChapters int32 `json:"total_chapters"`
 	}
-	if err := c.ShouldBindJSON(&request); err != nil || request.TotalChapters < 1 {
+	decoder := json.NewDecoder(c.Request.Body)
+	if err := decoder.Decode(&request); err != nil || request.TotalChapters < 1 || decoder.Decode(new(any)) != io.EOF {
 		writeError(c, http.StatusBadRequest, "invalid_request", "total_chapters must be a positive integer")
 		return
 	}
 	ctx, cancel := catalogContext(c)
 	defer cancel()
+	manga, err := client.GetManga(ctx, &catalogpb.GetMangaRequest{Id: c.Param("id")})
+	if err != nil {
+		writeGRPCError(c, err)
+		return
+	}
 	response, err := client.UpdateChapters(ctx, &catalogpb.UpdateChaptersRequest{
 		MangaId: c.Param("id"), TotalChapters: request.TotalChapters,
 	})
 	if err != nil {
 		writeGRPCError(c, err)
 		return
+	}
+	if h.publish != nil {
+		h.publish(udpnotify.Alert{
+			Type: "new_chapter", MangaID: response.GetMangaId(), Title: manga.GetTitle(),
+			Chapter: response.GetTotalChapters(), ReleasedAt: time.Now().UTC(),
+		})
 	}
 	c.JSON(http.StatusOK, gin.H{"manga_id": response.GetMangaId(), "total_chapters": response.GetTotalChapters()})
 }
