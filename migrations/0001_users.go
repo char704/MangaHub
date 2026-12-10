@@ -14,4 +14,4 @@ var All = []Migration{{
 		password_hash TEXT NOT NULL,
 		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 	);`,
-}, libraryMigration}
+}, libraryMigration, libraryIdentityMigration}

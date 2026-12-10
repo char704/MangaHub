@@ -51,18 +51,23 @@ func (b *MangaBrowser) SetResults(items []client.Manga) {
 
 type MangaDetails struct {
 	*tview.Flex
-	Body *tview.TextView
+	Body    *tview.TextView
+	Add     *tview.Button
+	Message *tview.TextView
 }
 
 func NewMangaDetails(status *tview.TextView) *MangaDetails {
 	d := &MangaDetails{
-		Flex: tview.NewFlex().SetDirection(tview.FlexRow),
-		Body: tview.NewTextView().SetScrollable(true).SetWordWrap(true),
+		Flex:    tview.NewFlex().SetDirection(tview.FlexRow),
+		Body:    tview.NewTextView().SetScrollable(true).SetWordWrap(true),
+		Add:     tview.NewButton("Add to Library").SetDisabled(true),
+		Message: tview.NewTextView(),
 	}
 	d.SetBorder(true).SetTitle(" Manga Details ")
 	d.AddItem(d.Body, 0, 1, true).
-		AddItem(tview.NewButton("Add to Library (Phase 4)").SetDisabled(true), 1, 0, false).
-		AddItem(tview.NewTextView().SetText("Up/Down or PgUp/PgDn: scroll  r: retry  Esc: back"), 2, 0, false).
+		AddItem(d.Add, 1, 0, false).
+		AddItem(d.Message, 2, 0, false).
+		AddItem(tview.NewTextView().SetText("Up/Down: scroll  Tab: Add button  a: add  r: retry  Esc: back"), 2, 0, false).
 		AddItem(status, 1, 0, false)
 	return d
 }

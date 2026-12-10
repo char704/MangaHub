@@ -45,7 +45,8 @@ func TestProgressNotifierFiresOnlyAfterCommit(t *testing.T) {
 		events = append(events, event)
 	})
 	service := NewService(store, catalog, notify)
-	if _, err := service.Add(ctx, user, "manga-001", "reading"); err != nil {
+	item, err := service.Add(ctx, user, "manga-001", "reading")
+	if err != nil {
 		t.Fatal(err)
 	}
 	if len(events) != 0 {
@@ -53,21 +54,21 @@ func TestProgressNotifierFiresOnlyAfterCommit(t *testing.T) {
 	}
 
 	for chapter := int64(2); chapter < 4; chapter++ {
-		progress, err := service.UpdateProgress(ctx, user, "manga-001", chapter, nil)
+		progress, err := service.UpdateProgress(ctx, user, "manga-001", chapter, nil, nil)
 		if err != nil || progress.Chapter != chapter || progress.Version != chapter {
 			t.Fatalf("committed progress = %+v, err = %v", progress, err)
 		}
-		want := ProgressEvent{MangaID: "manga-001", Chapter: chapter, Version: chapter}
+		want := ProgressEvent{MangaID: "manga-001", EntryID: item.EntryID, Chapter: chapter, Version: chapter}
 		if len(events) != int(chapter-1) || events[chapter-2] != want {
 			t.Fatalf("events = %+v, want latest %+v", events, want)
 		}
 	}
 	stale := int64(1)
-	if _, err := service.UpdateProgress(ctx, user, "manga-001", 4, &stale); !errors.Is(err, db.ErrProgressVersion) {
+	if _, err := service.UpdateProgress(ctx, user, "manga-001", 4, &stale, nil); !errors.Is(err, db.ErrProgressVersion) {
 		t.Fatalf("stale update = %v", err)
 	}
 	var invalid InvalidRequest
-	if _, err := service.UpdateProgress(ctx, user, "manga-001", 43, nil); !errors.As(err, &invalid) {
+	if _, err := service.UpdateProgress(ctx, user, "manga-001", 43, nil, nil); !errors.As(err, &invalid) {
 		t.Fatalf("invalid chapter = %v", err)
 	}
 
@@ -76,7 +77,7 @@ func TestProgressNotifierFiresOnlyAfterCommit(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer admin.Close()
-	// The UPDATE returns a row, but the deferred foreign key makes COMMIT roll it back.
+	// The UPDATE succeeds, but the deferred foreign key makes COMMIT roll it back.
 	if _, err := admin.ExecContext(ctx, `
 		CREATE TABLE progress_guard (
 			user_id TEXT REFERENCES users(id) DEFERRABLE INITIALLY DEFERRED
@@ -88,7 +89,7 @@ func TestProgressNotifierFiresOnlyAfterCommit(t *testing.T) {
 	`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := service.UpdateProgress(ctx, user, "manga-001", 7, nil); err == nil {
+	if _, err := service.UpdateProgress(ctx, user, "manga-001", 7, nil, nil); err == nil {
 		t.Fatal("update committed despite deferred constraint")
 	}
 	entry, err := store.LibraryEntry(ctx, user, "manga-001")

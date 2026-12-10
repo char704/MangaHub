@@ -15,6 +15,10 @@ func NewRouter(store *db.Store, jwtSecret string) *gin.Engine {
 }
 
 func NewRouterWithCatalog(store *db.Store, jwtSecret string, catalogClient catalogpb.CatalogClient) *gin.Engine {
+	return NewRouterWithNotifier(store, jwtSecret, catalogClient, library.NoopNotifier{})
+}
+
+func NewRouterWithNotifier(store *db.Store, jwtSecret string, catalogClient catalogpb.CatalogClient, notifier library.Notifier) *gin.Engine {
 	router := gin.New()
 	router.Use(gin.Recovery())
 	router.GET("/api/health", func(c *gin.Context) {
@@ -30,6 +34,6 @@ func NewRouterWithCatalog(store *db.Store, jwtSecret string, catalogClient catal
 	router.GET("/api/manga/:id", auth.RequireAuth(jwtSecret), manga.get)
 	router.GET("/api/genres", auth.RequireAuth(jwtSecret), manga.genres)
 	router.POST("/api/admin/manga/:id/release", auth.RequireAuth(jwtSecret), manga.release)
-	registerLibraryRoutes(router, jwtSecret, library.NewService(store, catalogClient, library.NoopNotifier{}))
+	registerLibraryRoutes(router, jwtSecret, library.NewService(store, catalogClient, notifier))
 	return router
 }

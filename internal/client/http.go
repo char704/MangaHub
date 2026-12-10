@@ -17,6 +17,7 @@ type APIClient struct {
 	httpClient *http.Client
 	tokenMu    sync.RWMutex
 	token      string
+	sessionID  string
 }
 
 type User struct {
@@ -33,6 +34,7 @@ type APIError struct {
 	Code       string
 	Message    string
 	StatusCode int
+	Current    *ReadingProgress
 }
 
 func (e *APIError) Error() string {
@@ -51,8 +53,19 @@ func NewAPIClient(baseURL string) *APIClient {
 
 func (c *APIClient) SetToken(token string) {
 	c.tokenMu.Lock()
+	if c.token != token {
+		c.sessionID = ""
+	}
 	c.token = token
 	c.tokenMu.Unlock()
+}
+
+func (c *APIClient) SetSyncSession(token, id string) {
+	c.tokenMu.Lock()
+	defer c.tokenMu.Unlock()
+	if token != "" && c.token == token {
+		c.sessionID = id
+	}
 }
 
 func (c *APIClient) Health(ctx context.Context) error {
@@ -146,9 +159,13 @@ func (c *APIClient) request(ctx context.Context, method, path string, payload an
 	}
 	c.tokenMu.RLock()
 	token := c.token
+	sessionID := c.sessionID
 	c.tokenMu.RUnlock()
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
+		if sessionID != "" && strings.HasPrefix(path, "/api/library") {
+			req.Header.Set("X-Session-ID", sessionID)
+		}
 	}
 	return c.httpClient.Do(req)
 }
@@ -156,7 +173,8 @@ func (c *APIClient) request(ctx context.Context, method, path string, payload an
 func decodeAPIError(resp *http.Response) error {
 	defer resp.Body.Close()
 	var envelope struct {
-		Error struct {
+		Current *ReadingProgress `json:"current"`
+		Error   struct {
 			Code    string `json:"code"`
 			Message string `json:"message"`
 		} `json:"error"`
@@ -166,5 +184,6 @@ func decodeAPIError(resp *http.Response) error {
 		Code:       envelope.Error.Code,
 		Message:    envelope.Error.Message,
 		StatusCode: resp.StatusCode,
+		Current:    envelope.Current,
 	}
 }

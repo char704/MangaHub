@@ -29,9 +29,12 @@ type mangaBrowser struct {
 
 type mangaDetails struct {
 	*screens.MangaDetails
-	id     string
-	cancel context.CancelFunc
-	failed bool
+	id        string
+	cancel    context.CancelFunc
+	failed    bool
+	returnTo  string
+	loaded    bool
+	addFailed bool
 }
 
 func (a *App) openBrowser() {
@@ -136,9 +139,12 @@ func (a *App) turnMangaPage(direction int) {
 }
 
 func (a *App) openDetails(id string) {
-	d := &mangaDetails{MangaDetails: screens.NewMangaDetails(a.status), id: id}
+	d := &mangaDetails{MangaDetails: screens.NewMangaDetails(a.status), id: id, returnTo: a.current}
 	a.details = d
-	cancelRequest(&a.browser.genresCancel)
+	if a.browser != nil {
+		cancelRequest(&a.browser.genresCancel)
+	}
+	d.Add.SetSelectedFunc(a.addFromDetails)
 	a.pages.AddPage("details", d, true, false)
 	a.Navigate("details")
 	a.ui.SetFocus(d.Body)
@@ -148,6 +154,8 @@ func (a *App) openDetails(id string) {
 func (a *App) loadDetails() {
 	d := a.details
 	d.failed = false
+	d.loaded = false
+	d.Add.SetDisabled(true)
 	d.Body.SetText("Loading manga details...").ScrollToBeginning()
 	runCatalog(a, &d.cancel, func(ctx context.Context) (client.Manga, error) {
 		return a.api.GetManga(ctx, d.id)
@@ -158,6 +166,8 @@ func (a *App) loadDetails() {
 			return
 		}
 		d.SetManga(manga)
+		d.loaded = true
+		d.Add.SetDisabled(false)
 	})
 }
 
@@ -213,7 +223,13 @@ func (a *App) catalogKey(event *tcell.EventKey) *tcell.EventKey {
 	case "details":
 		switch {
 		case event.Key() == tcell.KeyEscape:
+			returnTo := a.details.returnTo
 			a.closeDetails()
+			if returnTo == "library" {
+				a.Navigate("library")
+				a.ui.SetFocus(a.personal.view.table)
+				return nil
+			}
 			a.Navigate("browser")
 			a.ui.SetFocus(a.browser.Results)
 			if !a.browser.genresReady && !a.browser.genresFailed {
@@ -222,6 +238,19 @@ func (a *App) catalogKey(event *tcell.EventKey) *tcell.EventKey {
 			return nil
 		case event.Key() == tcell.KeyRune && event.Rune() == 'r' && a.details.failed:
 			a.loadDetails()
+			return nil
+		case event.Key() == tcell.KeyRune && event.Rune() == 'r' && a.details.addFailed:
+			a.addFromDetails()
+			return nil
+		case event.Key() == tcell.KeyRune && event.Rune() == 'a':
+			a.addFromDetails()
+			return nil
+		case event.Key() == tcell.KeyTab || event.Key() == tcell.KeyBacktab:
+			if a.details.Add.HasFocus() {
+				a.ui.SetFocus(a.details.Body)
+			} else if a.details.loaded {
+				a.ui.SetFocus(a.details.Add)
+			}
 			return nil
 		}
 	}

@@ -64,16 +64,23 @@ func (c *APIClient) ListGenres(ctx context.Context) ([]string, error) {
 }
 
 func (c *APIClient) getJSON(ctx context.Context, path string, result any) error {
-	resp, err := c.request(ctx, http.MethodGet, path, nil)
+	return c.requestJSON(ctx, http.MethodGet, path, nil, http.StatusOK, result)
+}
+
+func (c *APIClient) requestJSON(ctx context.Context, method, path string, payload any, status int, result any) error {
+	resp, err := c.request(ctx, method, path, payload)
 	if err != nil {
 		return err
 	}
-	if resp.StatusCode != http.StatusOK {
+	if resp.StatusCode != status {
 		return decodeAPIError(resp)
 	}
 	defer resp.Body.Close()
+	if result == nil {
+		return nil
+	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(result); err != nil {
-		return fmt.Errorf("decode catalog response: %w", err)
+		return fmt.Errorf("decode API response: %w", err)
 	}
 	return nil
 }

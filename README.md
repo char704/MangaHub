@@ -1,6 +1,6 @@
 # MangaHub
 
-MangaHub runs as three Go programs on Windows. API serves HTTP and stores user accounts in SQLite. Catalog serves gRPC and seeds a separate SQLite database. The terminal UI (TUI) connects to API for health, registration, login, session checks, manga browsing, and logout.
+MangaHub runs as three Go programs on Windows. API serves HTTP and TCP synchronization and stores users and libraries in SQLite. Catalog serves gRPC and seeds a separate SQLite database. The terminal UI (TUI) supports manga browsing and a synchronized personal library.
 
 ## Install on Windows
 
@@ -62,7 +62,8 @@ Open three PowerShell terminals at the repository root. Set these process-scoped
 ```powershell
 $env:HTTP_ADDR = ":8080"
 $env:GRPC_ADDR = ":9092"
-$env:TCP_ADDR = ":9000"
+$env:TCP_ADDR = "127.0.0.1:9000"
+$env:TCP_SERVER_ADDR = "127.0.0.1:9000"
 $env:UDP_ADDR = ":9001"
 $env:DB_PATH = "mangahub.db"
 $env:CATALOG_DB_PATH = "catalog.db"
@@ -75,10 +76,10 @@ Use the example JWT secret for disposable local development only. Keep real secr
 | Terminal | Command | Connection |
 | --- | --- | --- |
 | 1 | `go run ./cmd/catalog` | Catalog gRPC on TCP 9092 |
-| 2 | `go run ./cmd/api` | HTTP on TCP 8080 |
-| 3 | `go run ./cmd/tui` | Connects to API at `API_URL` |
+| 2 | `go run ./cmd/api` | HTTP on TCP 8080 and synchronization on `TCP_ADDR` |
+| 3 | `go run ./cmd/tui` | Connects to `API_URL` and `TCP_SERVER_ADDR` |
 
-TCP 9000 and UDP 9001 are configuration placeholders for future services. Phase 3A uses HTTP 8080 and gRPC 9092.
+The API TCP listener defaults to `:9000` and the TUI connects to `127.0.0.1:9000` by default. Set a loopback listener for local development. For remote use, keep the plain TCP transport on a trusted private network or inside an encrypted tunnel. UDP 9001 is reserved for MH-005.
 
 ## Smoke check
 
@@ -109,7 +110,9 @@ After signing in, select **Manga Browser**. Enter a title or part of a title, su
 
 Press **Enter** on a results row to open Manga Details. Use the arrow or page keys to scroll. **Esc** returns to the same browser query, genre, page, and selection. If a catalog request fails, press **r** in Details or with focus outside the Browser search input to retry. From Browser, **Esc** returns to Main, where you can log out.
 
-**Add to Library** appears disabled in Manga Details and is reserved for Phase 4.
+From Manga Details, press **a** or select **Add to Library**. Open **My Library** from Main. Press **s** to change status, **+** or **-** to adjust the chapter, **c** to set it directly, and **d** to review a deletion before confirming. **Enter** opens the selected manga, and **Esc** preserves the library selection on return. **r** retries a recoverable operation or refreshes the library.
+
+My Library shows the TCP connection state. A connected second TUI signed in to the same account automatically receives committed progress changes. After reconnect, the TUI loads a REST snapshot and reconciles events received during that request.
 
 ## Personal library API
 
@@ -121,10 +124,12 @@ Send the JWT from `POST /api/auth/login` as an `Authorization: Bearer <token>` h
 | `POST /api/library` | `{"manga_id":"manga-001","status":"reading"}` | 201 with the created item, chapter 0 and version 1 |
 | `PATCH /api/library/:manga_id` | `{"status":"completed"}` | 200 with the updated personal entry |
 | `DELETE /api/library/:manga_id` | None | 204 with an empty body |
-| `PUT /api/library/:manga_id/progress` | `{"chapter":12,"expected_version":1}` | 200 with the committed progress |
+| `PUT /api/library/:manga_id/progress` | `{"chapter":12,"expected_version":1,"expected_entry_id":"<entry_id>"}` | 200 with the committed progress |
 
-List items and add responses include `manga_id`, `title`, `status`, `chapter`, `total_chapters`, `version`, `added_at`, and `updated_at`. The list sorts by `added_at` descending, then `manga_id` ascending. PATCH returns the personal fields, omitting `title` and `total_chapters`. PUT returns `manga_id`, `chapter`, `version`, and `updated_at`. Timestamps are UTC strings.
+List items and add responses include `manga_id`, `entry_id`, `title`, `status`, `chapter`, `total_chapters`, `version`, `added_at`, and `updated_at`. The list sorts by `added_at` descending, then `manga_id` ascending. PATCH returns the personal fields, omitting `title` and `total_chapters`. PUT returns `manga_id`, `entry_id`, `chapter`, `version`, and `updated_at`. Timestamps are UTC strings.
 
 Statuses are `plan_to_read`, `reading`, `completed`, and `dropped`. Chapter must be an integer from zero through the current Catalog chapter count. Each successful progress write increments the server-owned version, including writes that repeat a chapter. Omit `expected_version` to use last-write-wins. An explicit version mismatch returns HTTP 409 with the current progress in `current` alongside the standard `error` object.
 
-Changing status leaves progress intact. Deleting an entry removes its progress. A re-added entry starts a new lifetime at chapter 0 and version 1. A nonempty list, new additions, and progress updates use Catalog. Status updates and deletion remain available during Catalog outages. The [MH-004A handoff](handoffs/MH-004A-handoff.md) contains response examples and live verification steps.
+Changing status leaves progress intact. Deleting an entry removes its progress. A re-added entry has a new `entry_id` and starts at chapter 0 and version 1. Supply the current identity and version on progress writes to guard against updates to an earlier entry lifetime. PATCH and DELETE accept `expected_entry_id` as a query parameter to protect against the same race. Older clients can omit that identity field. A nonempty list, new additions, and progress updates use Catalog. Status updates and deletion remain available during Catalog outages.
+
+See [Roadmap V2](ROADMAP.md) for upcoming tasks and the [MH-004B handoff](handoffs/MH-004B-handoff.md) for the TCP protocol and verification.
