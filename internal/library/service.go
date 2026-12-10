@@ -31,6 +31,7 @@ func (e *CatalogError) Unwrap() error { return e.Err }
 
 type ProgressEvent struct {
 	MangaID string `json:"manga_id"`
+	EntryID string `json:"entry_id"`
 	Chapter int64  `json:"chapter"`
 	Version int64  `json:"version"`
 }
@@ -38,6 +39,17 @@ type ProgressEvent struct {
 // Notifier receives committed progress changes for one authenticated user.
 type Notifier interface {
 	ProgressUpdated(ctx context.Context, userID string, event ProgressEvent)
+}
+
+type sessionKey struct{}
+
+func WithSessionID(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, sessionKey{}, id)
+}
+
+func SessionID(ctx context.Context) string {
+	id, _ := ctx.Value(sessionKey{}).(string)
+	return id
 }
 
 type NoopNotifier struct{}
@@ -124,26 +136,41 @@ func (s *Service) Add(ctx context.Context, userID, mangaID, readingStatus string
 	if err != nil {
 		return Item{}, err
 	}
+	s.membershipChanged(ctx, userID)
 	return withMetadata(entry, manga), nil
 }
 
-func (s *Service) SetStatus(ctx context.Context, userID, mangaID, readingStatus string) (db.LibraryEntry, error) {
+func (s *Service) SetStatus(ctx context.Context, userID, mangaID, readingStatus string, expectedEntryID *string) (db.LibraryEntry, error) {
 	mangaID = strings.TrimSpace(mangaID)
 	if err := validateEntry(mangaID, readingStatus); err != nil {
 		return db.LibraryEntry{}, err
 	}
-	return s.store.SetLibraryStatus(ctx, userID, mangaID, readingStatus)
+	entry, err := s.store.SetLibraryStatus(ctx, userID, mangaID, readingStatus, expectedEntryID)
+	if err == nil {
+		s.membershipChanged(ctx, userID)
+	}
+	return entry, err
 }
 
-func (s *Service) Delete(ctx context.Context, userID, mangaID string) error {
+func (s *Service) Delete(ctx context.Context, userID, mangaID string, expectedEntryID *string) error {
 	mangaID = strings.TrimSpace(mangaID)
 	if mangaID == "" {
 		return InvalidRequest("manga_id is required")
 	}
-	return s.store.DeleteLibraryEntry(ctx, userID, mangaID)
+	err := s.store.DeleteLibraryEntry(ctx, userID, mangaID, expectedEntryID)
+	if err == nil {
+		s.membershipChanged(ctx, userID)
+	}
+	return err
 }
 
-func (s *Service) UpdateProgress(ctx context.Context, userID, mangaID string, chapter int64, expectedVersion *int64) (db.ReadingProgress, error) {
+func (s *Service) membershipChanged(ctx context.Context, userID string) {
+	if notifier, ok := s.notify.(interface{ LibraryChanged(context.Context, string) }); ok {
+		notifier.LibraryChanged(ctx, userID)
+	}
+}
+
+func (s *Service) UpdateProgress(ctx context.Context, userID, mangaID string, chapter int64, expectedVersion *int64, expectedEntryID *string) (db.ReadingProgress, error) {
 	mangaID = strings.TrimSpace(mangaID)
 	if mangaID == "" {
 		return db.ReadingProgress{}, InvalidRequest("manga_id is required")
@@ -153,6 +180,9 @@ func (s *Service) UpdateProgress(ctx context.Context, userID, mangaID string, ch
 	}
 	if expectedVersion != nil && *expectedVersion < 1 {
 		return db.ReadingProgress{}, InvalidRequest("expected_version must be a positive integer")
+	}
+	if expectedEntryID != nil && (strings.TrimSpace(*expectedEntryID) == "" || len(*expectedEntryID) > 64) {
+		return db.ReadingProgress{}, InvalidRequest("expected_entry_id must be a nonempty entry identity")
 	}
 	if _, err := s.store.LibraryEntry(ctx, userID, mangaID); err != nil {
 		return db.ReadingProgress{}, err
@@ -167,9 +197,9 @@ func (s *Service) UpdateProgress(ctx context.Context, userID, mangaID string, ch
 		return db.ReadingProgress{}, InvalidRequest("chapter must not exceed total_chapters")
 	}
 
-	progress, err := s.store.UpdateReadingProgress(ctx, userID, mangaID, chapter, expectedVersion)
+	progress, err := s.store.UpdateReadingProgress(ctx, userID, mangaID, chapter, expectedVersion, expectedEntryID)
 	if err == nil {
-		s.notify.ProgressUpdated(ctx, userID, ProgressEvent{MangaID: progress.MangaID, Chapter: progress.Chapter, Version: progress.Version})
+		s.notify.ProgressUpdated(ctx, userID, ProgressEvent{MangaID: progress.MangaID, EntryID: progress.EntryID, Chapter: progress.Chapter, Version: progress.Version})
 	}
 	return progress, err
 }

@@ -52,6 +52,44 @@ func TestLibraryMigrationUpgradesExistingUsers(t *testing.T) {
 	}
 }
 
+func TestLibraryIdentityMigrationBackfillsOldProgress(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "previous-library.db")
+	old, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer old.Close()
+	for _, query := range []string{
+		migrations.All[0].SQL, migrations.All[1].SQL,
+		`CREATE TABLE schema_migrations (version TEXT PRIMARY KEY NOT NULL, applied_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP);
+		  INSERT INTO schema_migrations(version) VALUES ('0001_users'), ('0002_library');
+		  INSERT INTO users(id, username, password_hash) VALUES ('alice-id', 'alice', 'test-hash');
+		  INSERT INTO library_entries(user_id, manga_id, status) VALUES ('alice-id', 'manga-001', 'reading'), ('alice-id', 'manga-002', 'completed');
+		  INSERT INTO reading_progress(user_id, manga_id, chapter, version) VALUES ('alice-id', 'manga-001', 12, 4), ('alice-id', 'manga-002', 8, 3)`,
+	} {
+		if _, err := old.ExecContext(ctx, query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store := openLibraryTestStore(t, path)
+	items, err := store.ListLibrary(ctx, "alice-id")
+	if err != nil || len(items) != 2 || items[0].EntryID == "" || items[1].EntryID == "" || items[0].EntryID == items[1].EntryID ||
+		items[0].Chapter != 12 || items[0].Version != 4 || items[1].Chapter != 8 || items[1].Version != 3 {
+		t.Fatalf("backfilled library = %+v, err = %v", items, err)
+	}
+	if err := Migrate(ctx, store.conn); err != nil {
+		t.Fatal(err)
+	}
+	kept, err := store.LibraryEntry(ctx, "alice-id", "manga-001")
+	if err != nil || kept != items[0] {
+		t.Fatalf("rerun changed entry identity: %+v, %v", kept, err)
+	}
+}
+
 func TestLibraryConstraintsAndCascade(t *testing.T) {
 	ctx := context.Background()
 	store := openLibraryTestStore(t, filepath.Join(t.TempDir(), "fresh.db"))
@@ -64,9 +102,9 @@ func TestLibraryConstraintsAndCascade(t *testing.T) {
 		query string
 		args  []any
 	}{
-		{"library user foreign key", "INSERT INTO library_entries(user_id,manga_id,status) VALUES (?,?,?)", []any{"ghost", "manga-001", "reading"}},
+		{"library user foreign key", "INSERT INTO library_entries(user_id,manga_id,status,entry_id) VALUES (?,?,?,?)", []any{"ghost", "manga-001", "reading", "test-id"}},
 		{"progress composite foreign key", "INSERT INTO reading_progress(user_id,manga_id) VALUES (?,?)", []any{user.ID, "manga-001"}},
-		{"library status check", "INSERT INTO library_entries(user_id,manga_id,status) VALUES (?,?,?)", []any{user.ID, "manga-001", "unknown"}},
+		{"library status check", "INSERT INTO library_entries(user_id,manga_id,status,entry_id) VALUES (?,?,?,?)", []any{user.ID, "manga-001", "unknown", "test-id"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if _, err := store.conn.ExecContext(ctx, tc.query, tc.args...); err == nil {
@@ -90,7 +128,7 @@ func TestLibraryConstraintsAndCascade(t *testing.T) {
 	if _, err := store.conn.ExecContext(ctx, "UPDATE reading_progress SET version = 0 WHERE user_id = ?", user.ID); err == nil {
 		t.Fatal("accepted invalid version")
 	}
-	if err := store.DeleteLibraryEntry(ctx, user.ID, "manga-001"); err != nil {
+	if err := store.DeleteLibraryEntry(ctx, user.ID, "manga-001", nil); err != nil {
 		t.Fatal(err)
 	}
 	var count int
@@ -139,7 +177,7 @@ func TestLibraryAndProgressPersistAfterReopen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	progress, err := store.UpdateReadingProgress(ctx, user.ID, "manga-001", 12, nil)
+	progress, err := store.UpdateReadingProgress(ctx, user.ID, "manga-001", 12, nil, nil)
 	if err != nil || progress.Chapter != 12 || progress.Version != 2 {
 		t.Fatalf("progress = %+v, err = %v", progress, err)
 	}

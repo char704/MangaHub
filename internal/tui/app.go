@@ -21,22 +21,25 @@ type AppState struct {
 }
 
 type App struct {
-	ui       *tview.Application
-	pages    *tview.Pages
-	status   *tview.TextView
-	api      *client.APIClient
-	state    AppState
-	login    *screens.Login
-	register *screens.Register
-	main     *screens.Main
-	browser  *mangaBrowser
-	details  *mangaDetails
-	current  string
-	ctx      context.Context
-	cancel   context.CancelFunc
-	screen   tcell.Screen
-	ready    chan struct{}
-	updates  sync.Map
+	ui             *tview.Application
+	pages          *tview.Pages
+	status         *tview.TextView
+	api            *client.APIClient
+	state          AppState
+	login          *screens.Login
+	register       *screens.Register
+	main           *screens.Main
+	browser        *mangaBrowser
+	details        *mangaDetails
+	personal       *librarySession
+	tcpAddr        string
+	libraryWorkers sync.WaitGroup
+	current        string
+	ctx            context.Context
+	cancel         context.CancelFunc
+	screen         tcell.Screen
+	ready          chan struct{}
+	updates        sync.Map
 }
 
 func New(api *client.APIClient) *App {
@@ -64,6 +67,12 @@ func New(api *client.APIClient) *App {
 	})
 	a.ui.EnableMouse(true)
 	return a
+}
+
+func NewWithTCP(api *client.APIClient, address string) *App {
+	app := New(api)
+	app.tcpAddr = address
+	return app
 }
 
 func (a *App) Register(name string, screen tview.Primitive) {
@@ -107,6 +116,9 @@ func (a *App) onKey(event *tcell.EventKey) *tcell.EventKey {
 		a.quit()
 		return nil
 	}
+	if a.current == "library" {
+		return a.libraryKey(event)
+	}
 	return a.catalogKey(event)
 }
 
@@ -114,6 +126,7 @@ func (a *App) Run() error {
 	a.ctx, a.cancel = context.WithCancel(context.Background())
 	defer func() {
 		a.cancel()
+		a.libraryWorkers.Wait()
 		a.updates.Clear()
 	}()
 	go a.pollHealth(a.ctx)
@@ -196,7 +209,8 @@ func (a *App) checkSession() {
 
 func (a *App) openMain() {
 	a.api.SetToken(a.state.Token)
-	a.main = screens.NewMain(a.state.User.Username, a.status, a.openBrowser, a.checkSession, a.logout, a.quit)
+	a.startLibrarySession()
+	a.main = screens.NewMain(a.state.User.Username, a.status, a.openBrowser, a.openLibrary, a.checkSession, a.logout, a.quit)
 	a.pages.RemovePage("main")
 	a.pages.AddPage("main", a.main.View(a.status), true, false)
 	a.Navigate("main")
@@ -204,6 +218,7 @@ func (a *App) openMain() {
 }
 
 func (a *App) logout() {
+	a.stopLibrarySession()
 	a.closeBrowser()
 	a.pages.RemovePage("main")
 	a.main = nil

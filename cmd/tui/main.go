@@ -5,6 +5,7 @@ import (
 	"os"
 
 	"github.com/ThanhThien334/MangaHub/internal/client"
+	"github.com/ThanhThien334/MangaHub/internal/config"
 	"github.com/ThanhThien334/MangaHub/internal/tui"
 )
 
@@ -14,7 +15,11 @@ func main() {
 		baseURL = "http://127.0.0.1:8080"
 	}
 
-	app := tui.New(client.NewAPIClient(baseURL))
+	cfg, err := config.Load()
+	if err != nil {
+		log.Fatal(err)
+	}
+	app := tui.NewWithTCP(client.NewAPIClient(baseURL), cfg.TCPServerAddr)
 	if err := app.Run(); err != nil {
 		log.Fatal(err)
 	}

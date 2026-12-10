@@ -4,7 +4,7 @@ import "testing"
 
 func TestLoadDefaults(t *testing.T) {
 	for _, key := range []string{
-		"HTTP_ADDR", "GRPC_ADDR", "TCP_ADDR", "UDP_ADDR",
+		"HTTP_ADDR", "GRPC_ADDR", "TCP_ADDR", "TCP_SERVER_ADDR", "UDP_ADDR",
 		"DB_PATH", "CATALOG_DB_PATH", "JWT_SECRET", "LOG_LEVEL",
 	} {
 		t.Setenv(key, "")
@@ -18,6 +18,7 @@ func TestLoadDefaults(t *testing.T) {
 		"HTTPAddr":      {cfg.HTTPAddr, ":8080"},
 		"GRPCAddr":      {cfg.GRPCAddr, ":9092"},
 		"TCPAddr":       {cfg.TCPAddr, ":9000"},
+		"TCPServerAddr": {cfg.TCPServerAddr, "127.0.0.1:9000"},
 		"UDPAddr":       {cfg.UDPAddr, ":9001"},
 		"DBPath":        {cfg.DBPath, "mangahub.db"},
 		"CatalogDBPath": {cfg.CatalogDBPath, "catalog.db"},
@@ -39,6 +40,7 @@ func TestLoadFromEnv(t *testing.T) {
 		"HTTP_ADDR":       ":9999",
 		"GRPC_ADDR":       ":9998",
 		"TCP_ADDR":        ":9997",
+		"TCP_SERVER_ADDR": "127.0.0.1:9997",
 		"UDP_ADDR":        ":9996",
 		"DB_PATH":         "custom.db",
 		"CATALOG_DB_PATH": "catalog-custom.db",
@@ -57,6 +59,7 @@ func TestLoadFromEnv(t *testing.T) {
 		"HTTP_ADDR":       cfg.HTTPAddr,
 		"GRPC_ADDR":       cfg.GRPCAddr,
 		"TCP_ADDR":        cfg.TCPAddr,
+		"TCP_SERVER_ADDR": cfg.TCPServerAddr,
 		"UDP_ADDR":        cfg.UDPAddr,
 		"DB_PATH":         cfg.DBPath,
 		"CATALOG_DB_PATH": cfg.CatalogDBPath,

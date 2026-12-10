@@ -170,6 +170,40 @@ func TestLibraryCatalogOutage(t *testing.T) {
 	checkLibraryResponse(t, libraryRequest(router, "PUT", testProgressPath, `{"chapter":42,"expected_version":1}`, alice), 200, "")
 }
 
+func TestLibraryProgressRejectsOldEntryIdentity(t *testing.T) {
+	router, alice, _, _, _ := libraryTestRouter(t)
+	create := func() library.Item {
+		response := libraryRequest(router, "POST", libraryPath, `{"manga_id":"manga-001","status":"reading"}`, alice)
+		checkLibraryResponse(t, response, 201, "")
+		return decodeLibraryResponse[library.Item](t, response)
+	}
+	original := create()
+	checkLibraryResponse(t, libraryRequest(router, "DELETE", testEntryPath, "", alice), 204, "")
+	replacement := create()
+	if original.EntryID == "" || replacement.EntryID == "" || original.EntryID == replacement.EntryID || replacement.Version != 1 {
+		t.Fatalf("entry identities = %q, %q; replacement version %d", original.EntryID, replacement.EntryID, replacement.Version)
+	}
+	oldTarget := testEntryPath + "?expected_entry_id=" + original.EntryID
+	checkLibraryResponse(t, libraryRequest(router, "PATCH", oldTarget, `{"status":"dropped"}`, alice), 409, "conflict")
+	checkLibraryResponse(t, libraryRequest(router, "DELETE", oldTarget, "", alice), 409, "conflict")
+	update := func(id string) *httptest.ResponseRecorder {
+		body := fmt.Sprintf(`{"chapter":12,"expected_version":1,"expected_entry_id":%q}`, id)
+		return libraryRequest(router, "PUT", testProgressPath, body, alice)
+	}
+	conflict := update(original.EntryID)
+	checkLibraryResponse(t, conflict, 409, "conflict")
+	if result := decodeLibraryResponse[struct {
+		Current db.ReadingProgress `json:"current"`
+	}](t, conflict); result.Current != replacement.ReadingProgress {
+		t.Fatalf("stale lifetime returned %+v, want %+v", result.Current, replacement.ReadingProgress)
+	}
+	applied := update(replacement.EntryID)
+	checkLibraryResponse(t, applied, 200, "")
+	if result := decodeLibraryResponse[db.ReadingProgress](t, applied); result.EntryID != replacement.EntryID || result.Chapter != 12 || result.Version != 2 {
+		t.Fatalf("replacement progress = %+v", result)
+	}
+}
+
 func TestLibraryConcurrentWrites(t *testing.T) {
 	router, alice, _, _, _ := libraryTestRouter(t)
 	const requests = 8
